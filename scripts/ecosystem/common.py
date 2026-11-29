@@ -90,11 +90,13 @@ _business_date_cache: str | None = None
 
 
 def today_str() -> str:
-    """Ngày giao dịch = Fineract BUSINESS_DATE (không dùng lịch OS — dễ 'date in the future')."""
+    """Ngày giao dịch = cache BUSINESS_DATE / UTC (không dùng lịch local bot)."""
     global _business_date_cache
     if _business_date_cache:
         return _business_date_cache
-    return date.today().strftime("%d %B %Y")
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).date().strftime("%d %B %Y")
 
 
 def _format_business_date(raw: Any) -> str | None:
@@ -116,62 +118,75 @@ def _format_business_date(raw: Any) -> str | None:
 
 
 def ensure_business_date(api: "FineractClient") -> str:
-    """Đọc BUSINESS_DATE; nếu < hôm nay (UTC/local) thì cập nhật = today — tránh volume 400 spam."""
+    """Chọn ngày giao dịch an toàn.
+
+    Bot VN (+07) có thể đã sang ngày mới trong khi pod Fineract chạy UTC vẫn là hôm qua
+    → gửi '30 November' bị reject 'date in the future'. Ưu tiên BUSINESS_DATE API;
+    fallback = **UTC today** (khớp đồng hồ pod), không dùng lịch local của bot.
+    """
     global _business_date_cache
-    cal = date.today()
-    cal_str = cal.strftime("%d %B %Y")
+    from datetime import datetime, timezone
+
+    utc_today = datetime.now(timezone.utc).date()
+    utc_str = utc_today.strftime("%d %B %Y")
+    local_str = date.today().strftime("%d %B %Y")
 
     r = api.get("businessdate/BUSINESS_DATE", business_flow="setup.businessdate", business_step="get")
-    current = None
-    if r.get("ok"):
-        current = _format_business_date(r.get("data"))
+    current = _format_business_date(r.get("data")) if r.get("ok") else None
+    print(
+        f"[business-date] get ok={r.get('ok')} current={current!r} "
+        f"bot_local={local_str} pod_utc={utc_str} detail={r.get('detail')!r}"
+    )
 
-    need_update = True
+    # Target: không bao giờ > UTC today (tránh future so với pod)
+    target = utc_today
+    target_str = utc_str
     if current:
         try:
-            # parse "dd MMMM yyyy"
-            from datetime import datetime
-
             cur_d = datetime.strptime(current, "%d %B %Y").date()
-            need_update = cur_d < cal
-            if not need_update:
+            if cur_d >= utc_today:
                 _business_date_cache = current
+                print(f"[business-date] using API BUSINESS_DATE={current}")
                 return current
+            # API cũ hơn UTC → cố cập nhật lên UTC
+            target, target_str = utc_today, utc_str
         except ValueError:
-            need_update = True
+            pass
 
-    if need_update:
-        # bật config nếu có (ignore fail)
-        api.post(
-            "configurations/name/enable-business-date",
-            {"enabled": True},
-            business_flow="setup.businessdate",
-            business_step="enable",
-        )
-        up = api.post(
-            "businessdate",
-            {
-                "type": "BUSINESS_DATE",
-                "date": cal_str,
-                "dateFormat": DATE_FMT,
-                "locale": LOCALE,
-            },
-            business_flow="setup.businessdate",
-            business_step="update",
-        )
-        if up.get("ok"):
-            _business_date_cache = cal_str
-            print(f"[business-date] updated BUSINESS_DATE -> {cal_str}")
-            return cal_str
-        # fallback: dùng date API trả về (dù cũ) để ít 400 hơn lịch OS
-        if current:
-            _business_date_cache = current
-            print(f"[business-date] WARN update failed ({up.get('detail')}); using {current}")
-            return current
-        print(f"[business-date] WARN update failed ({up.get('detail')}); using calendar {cal_str}")
+    en = api.request(
+        "PUT",
+        "configurations/name/enable-business-date",
+        json_body={"enabled": True},
+        business_flow="setup.businessdate",
+        business_step="enable",
+    )
+    print(f"[business-date] enable-business-date -> {en.get('status')} {en.get('detail')!r}")
 
-    _business_date_cache = cal_str
-    return cal_str
+    up = api.post(
+        "businessdate",
+        {
+            "type": "BUSINESS_DATE",
+            "date": target_str,
+            "dateFormat": DATE_FMT,
+            "locale": LOCALE,
+        },
+        business_flow="setup.businessdate",
+        business_step="update",
+    )
+    if up.get("ok"):
+        _business_date_cache = target_str
+        print(f"[business-date] updated BUSINESS_DATE -> {target_str}")
+        return target_str
+
+    if current:
+        _business_date_cache = current
+        print(f"[business-date] WARN update failed ({up.get('detail')}); using API {current}")
+        return current
+
+    # Không có API date: dùng UTC (khớp pod), tuyệt đối không dùng local bot nếu khác UTC
+    _business_date_cache = utc_str
+    print(f"[business-date] WARN no API date; using UTC {utc_str} (not bot local {local_str})")
+    return utc_str
 
 
 def random_vn_name(index: int) -> tuple[str, str]:
@@ -312,6 +327,9 @@ class FineractClient:
 
     def post(self, path: str, json_body: dict | None = None, **kw: Any) -> dict:
         return self.request("POST", path, json_body=json_body, idempotent=True, **kw)
+
+    def put(self, path: str, json_body: dict | None = None, **kw: Any) -> dict:
+        return self.request("PUT", path, json_body=json_body, idempotent=True, **kw)
 
 
 def ensure_currency(api: FineractClient) -> str:

@@ -33,6 +33,8 @@ fineract:
     FINERACT_DEFAULT_TENANTDB_NAME: fineract_default
     FINERACT_DEFAULT_TENANTDB_IDENTIFIER: default
     FINERACT_DEFAULT_TENANTDB_TIMEZONE: UTC
+    # Khớp lịch bot VN (+07): tránh volume gửi "hôm nay VN" khi pod UTC còn "hôm qua"
+    TZ: Asia/Ho_Chi_Minh
     # OTel agent + Jersey/Hibernate ăn Metaspace; 256m OOM dưới synthetic volume.
     # Budget ~3Gi: heap 1536 + metaspace 512 + native/direct/agent ≈ fit limit.
     JAVA_TOOL_OPTIONS: "-javaagent:/otel/opentelemetry-javaagent.jar -Xmx1536m -XX:MaxMetaspaceSize=512m -XX:MetaspaceSize=256m"
