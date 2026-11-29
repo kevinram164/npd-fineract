@@ -86,9 +86,24 @@ echo "\$(date -Is) cleanup-logs: removed minute-logs=\$old_min day-logs=\$delete
 EOF
 chmod +x "${ROOT}/bin/cleanup-logs.sh"
 
+write_root_file() {
+  # $1=path, stdin=content — dùng sudo nếu không phải root
+  local path="$1"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    cat > "${path}"
+    chmod 644 "${path}"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo tee "${path}" >/dev/null
+    sudo chmod 644 "${path}"
+  else
+    echo "WARN: skip ${path} (need root/sudo)"
+    return 1
+  fi
+}
+
 # logrotate: nén file còn lại nếu ai đó đổi sang append cùng tên (phòng xa)
 LOGROTATE_FILE=/etc/logrotate.d/npd-fineract-ecosystem
-cat > "${LOGROTATE_FILE}" <<EOF
+if write_root_file "${LOGROTATE_FILE}" <<EOF
 ${ROOT}/logs/*.log {
     daily
     rotate ${LOG_RETENTION_DAYS}
@@ -101,14 +116,28 @@ ${ROOT}/logs/*.log {
     maxage ${LOG_RETENTION_DAYS}
 }
 EOF
-chmod 644 "${LOGROTATE_FILE}"
+then
+  echo "logrotate: ${LOGROTATE_FILE}"
+else
+  echo "WARN: logrotate chưa cài — chạy lại: sudo bash $0"
+fi
 
 if id "${RUN_USER}" &>/dev/null; then
-  chown -R "${RUN_USER}:${RUN_USER}" "${ROOT}"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R "${RUN_USER}:${RUN_USER}" "${ROOT}"
+  else
+    sudo chown -R "${RUN_USER}:${RUN_USER}" "${ROOT}" 2>/dev/null || true
+  fi
 fi
 
 CRON_FILE=/etc/cron.d/npd-fineract-ecosystem
-cat > "${CRON_FILE}" <<EOF
+# PAUSE_VOLUME=1 → comment dòng volume (dùng khi đang debug API)
+VOLUME_LINE="* * * * * ${RUN_USER} ${ROOT}/bin/run-job.sh volume"
+if [[ "${PAUSE_VOLUME:-0}" == "1" ]]; then
+  VOLUME_LINE="# PAUSED: ${VOLUME_LINE}"
+fi
+
+if write_root_file "${CRON_FILE}" <<EOF
 # NPD Fineract ecosystem — Instana V1–V3 / B1–B3 (${ROOT})
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -118,7 +147,7 @@ MAILTO=""
 0 4 * * 0 ${RUN_USER} ${ROOT}/bin/run-job.sh seed
 
 # Volume transfer/deposit/withdraw — mỗi phút (~theo giây trong job)
-* * * * * ${RUN_USER} ${ROOT}/bin/run-job.sh volume
+${VOLUME_LINE}
 
 # BPM onboard — mỗi 5 phút
 */5 * * * * ${RUN_USER} ${ROOT}/bin/run-job.sh bpm-onboard
@@ -129,27 +158,29 @@ MAILTO=""
 # Dọn log (hourly): format cũ 1-file/phút + retention ${LOG_RETENTION_DAYS}d
 5 * * * * ${RUN_USER} ${ROOT}/bin/cleanup-logs.sh >${ROOT}/logs/cleanup-last.txt 2>&1
 EOF
-chmod 644 "${CRON_FILE}"
-
-# Đảm bảo cron daemon chạy
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl enable cron 2>/dev/null || systemctl enable crond 2>/dev/null || true
-  systemctl start cron 2>/dev/null || systemctl start crond 2>/dev/null || true
+then
+  echo "cron: ${CRON_FILE}"
+  if command -v systemctl >/dev/null 2>&1; then
+    sudo systemctl enable cron 2>/dev/null || sudo systemctl enable crond 2>/dev/null || true
+    sudo systemctl start cron 2>/dev/null || sudo systemctl start crond 2>/dev/null || true
+  fi
+else
+  echo "WARN: cron chưa cài — chạy lại: sudo PAUSE_VOLUME=1 bash $0"
 fi
 
 # Chạy cleanup một lần ngay (dọn sẵn nếu đã đầy)
 "${ROOT}/bin/cleanup-logs.sh" || true
 
 echo
-echo "==== crontab đã cài ===="
-cat "${CRON_FILE}"
+echo "==== crontab ===="
+if [[ -f "${CRON_FILE}" ]]; then cat "${CRON_FILE}"; else echo "(chưa có ${CRON_FILE})"; fi
 echo "========================"
-echo "logrotate: ${LOGROTATE_FILE} (rotate ${LOG_RETENTION_DAYS}d + maxage)"
-echo "cleanup:   ${ROOT}/bin/cleanup-logs.sh (cron 03:30 daily)"
+echo "scripts:   ${ROOT}/bin/*.py (đây mới là bản chạy)"
+echo "cleanup:   ${ROOT}/bin/cleanup-logs.sh"
 echo
 echo "OK. Tiếp theo:"
 echo "  1. vi ${ROOT}/.env"
 echo "  2. ${ROOT}/bin/run-job.sh seed          # lần đầu bắt buộc"
-echo "  3. cron tự chạy volume / bpm sau đó"
-echo "  4. tail -f ${ROOT}/logs/*.log"
-echo "  5. ls -l ${CRON_FILE}"
+echo "  3. ${ROOT}/bin/run-job.sh volume       # chạy tay (không dùng python/.venv)"
+echo "  4. PAUSE_VOLUME=1 sudo bash scripts/ecosystem/install.sh  # tạm tắt volume cron"
+echo "  5. tail -f ${ROOT}/logs/volume-\$(date +%Y%m%d).log"

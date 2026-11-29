@@ -142,15 +142,36 @@ def ensure_business_date(api: "FineractClient") -> str:
             "Restart fineract-server rồi chạy lại — đừng để volume spam."
         )
 
-    # 1) Bật config (PUT by name)
-    en = api.request(
-        "PUT",
+    # 1) Bật config — GET lấy id rồi PUT /configurations/{id} (ổn định hơn PUT by name)
+    cfg = api.get(
         "configurations/name/enable-business-date",
-        json_body={"enabled": True},
         business_flow="setup.businessdate",
-        business_step="enable",
+        business_step="get-config",
     )
-    print(f"[business-date] enable-business-date -> {en.get('status')} {en.get('detail')!r}")
+    cfg_data = cfg.get("data") if isinstance(cfg.get("data"), dict) else {}
+    cfg_id = cfg_data.get("id")
+    already_on = bool(cfg_data.get("enabled"))
+    print(
+        f"[business-date] config get ok={cfg.get('ok')} id={cfg_id!r} "
+        f"enabled={already_on} status={cfg.get('status')}"
+    )
+    en: dict = {"ok": already_on, "status": cfg.get("status"), "detail": "already-enabled"}
+    if cfg.get("ok") and cfg_id and not already_on:
+        en = api.put(
+            f"configurations/{cfg_id}",
+            json_body={"enabled": True},
+            business_flow="setup.businessdate",
+            business_step="enable",
+        )
+        print(f"[business-date] enable id={cfg_id} -> {en.get('status')} {en.get('detail')!r}")
+    elif not already_on:
+        en = api.put(
+            "configurations/name/enable-business-date",
+            json_body={"enabled": True},
+            business_flow="setup.businessdate",
+            business_step="enable-by-name",
+        )
+        print(f"[business-date] enable-by-name -> {en.get('status')} {en.get('detail')!r}")
 
     # 2) Đọc / cập nhật BUSINESS_DATE
     r = api.get("businessdate/BUSINESS_DATE", business_flow="setup.businessdate", business_step="get")
