@@ -63,6 +63,7 @@ import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRu
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.core.exception.PlatformServiceUnavailableException;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.service.DateUtils;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
 import org.apache.fineract.infrastructure.core.service.MathUtil;
@@ -339,6 +340,16 @@ public class SavingsAccountWritePlatformServiceJpaRepositoryImpl implements Savi
             this.noteRepository.save(note);
         }
 
+        final String receipt = paymentDetail != null ? paymentDetail.getReceiptNumber() : null;
+        final String logNote = StringUtils.isNotBlank(noteText) ? noteText : receipt;
+        final var client = account.getClient();
+        BusinessTxnLogger.depositSuccess(deposit.getId(), transactionAmount, //
+                client != null ? client.getId() : account.clientId(), //
+                client != null ? client.getDisplayName() : null, //
+                account.getAccountNumber(), //
+                logNote, //
+                account.getAccountBalance());
+
         return new CommandProcessingResultBuilder() //
                 .withEntityId(deposit.getId()) //
                 .withOfficeId(account.officeId()) //
@@ -409,6 +420,16 @@ public class SavingsAccountWritePlatformServiceJpaRepositoryImpl implements Savi
             final Note note = Note.savingsTransactionNote(account, withdrawal, noteText);
             this.noteRepository.save(note);
         }
+
+        final String receipt = paymentDetail != null ? paymentDetail.getReceiptNumber() : null;
+        final String logNote = StringUtils.isNotBlank(noteText) ? noteText : receipt;
+        final var client = account.getClient();
+        BusinessTxnLogger.withdrawSuccess(withdrawal.getId(), transactionAmount, //
+                client != null ? client.getId() : account.clientId(), //
+                client != null ? client.getDisplayName() : null, //
+                account.getAccountNumber(), //
+                logNote, //
+                account.getAccountBalance());
 
         return new CommandProcessingResultBuilder() //
                 .withEntityId(withdrawal.getId()) //

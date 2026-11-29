@@ -24,6 +24,7 @@ import static org.apache.fineract.portfolio.account.AccountDetailConstants.toAcc
 import static org.apache.fineract.portfolio.account.AccountDetailConstants.toAccountTypeParamName;
 import static org.apache.fineract.portfolio.account.api.AccountTransfersApiConstants.transferAmountParamName;
 import static org.apache.fineract.portfolio.account.api.AccountTransfersApiConstants.transferDateParamName;
+import static org.apache.fineract.portfolio.account.api.AccountTransfersApiConstants.transferDescriptionParamName;
 import static org.apache.fineract.portfolio.account.api.AccountTransfersApiConstants.transferTimeParamName;
 
 import com.google.common.collect.Lists;
@@ -45,10 +46,12 @@ import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.service.ExternalIdFactory;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.organisation.office.domain.Office;
 import org.apache.fineract.portfolio.account.PortfolioAccountType;
+import org.apache.fineract.portfolio.client.domain.Client;
 import org.apache.fineract.portfolio.account.data.AccountTransferDTO;
 import org.apache.fineract.portfolio.account.data.AccountTransfersDataValidator;
 import org.apache.fineract.portfolio.account.domain.AccountTransferAssembler;
@@ -112,6 +115,7 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
         final LocalDate transactionDate = command.localDateValueOfParameterNamed(transferDateParamName);
         final OffsetTime transactionTime = command.offsetTimeValueOfParameterNamed(transferTimeParamName);
         final BigDecimal transactionAmount = command.bigDecimalValueOfParameterNamed(transferAmountParamName);
+        final String transferNote = command.stringValueOfParameterNamed(transferDescriptionParamName);
 
         final Locale locale = command.extractLocale();
         final DateTimeFormatter fmt = DateTimeFormatter.ofPattern(command.dateFormat()).withLocale(locale);
@@ -132,6 +136,14 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
         boolean isWithdrawBalance = false;
         final boolean backdatedTxnsAllowedTill = false;
 
+        // snapshot for business log (banking-demo style) — filled when savings parties resolve
+        Client logFromClient = null;
+        Client logToClient = null;
+        String logFromAccountNo = null;
+        String logToAccountNo = null;
+        BigDecimal logAvailable = null;
+
+        try {
         if (isSavingsToSavingsAccountTransfer(fromAccountType, toAccountType)) {
 
             // one global lock order for both accounts, so that crossing transfers (A to B and B to A) do not deadlock
@@ -145,6 +157,11 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
             final Long toSavingsId = command.longValueOfParameterNamed(toAccountIdParamName);
             final SavingsAccount toSavingsAccount = this.savingsAccountAssembler.assembleFromInUserScope(toSavingsId,
                     backdatedTxnsAllowedTill);
+
+            logFromClient = fromSavingsAccount.getClient();
+            logToClient = toSavingsAccount.getClient();
+            logFromAccountNo = fromSavingsAccount.getAccountNumber();
+            logToAccountNo = toSavingsAccount.getAccountNumber();
 
             validateCurrencies(fromSavingsAccount.getCurrency().getCode(), toSavingsAccount.getCurrency().getCode());
 
@@ -160,6 +177,7 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
                     fromSavingsAccount, toSavingsAccount, withdrawal, deposit);
             this.accountTransferDetailRepository.saveAndFlush(accountTransferDetails);
             transferDetailId = accountTransferDetails.getId();
+            logAvailable = fromSavingsAccount.getAccountBalance();
 
         } else if (isSavingsToLoanAccountTransfer(fromAccountType, toAccountType)) {
             //
@@ -169,6 +187,11 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
 
             final Long toLoanAccountId = command.longValueOfParameterNamed(toAccountIdParamName);
             Loan toLoanAccount = this.loanAccountAssembler.assembleFromInUserScope(toLoanAccountId);
+
+            logFromClient = fromSavingsAccount.getClient();
+            logFromAccountNo = fromSavingsAccount.getAccountNumber();
+            logToClient = toLoanAccount.getClient();
+            logToAccountNo = toLoanAccount.getAccountNumber();
 
             validateCurrencies(fromSavingsAccount.getCurrency().getCode(), toLoanAccount.getCurrency().getCode());
 
@@ -203,6 +226,11 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
             final SavingsAccount toSavingsAccount = this.savingsAccountAssembler.assembleFromInUserScope(toSavingsAccountId,
                     backdatedTxnsAllowedTill);
 
+            logFromClient = fromLoanAccount.getClient();
+            logFromAccountNo = fromLoanAccount.getAccountNumber();
+            logToClient = toSavingsAccount.getClient();
+            logToAccountNo = toSavingsAccount.getAccountNumber();
+
             validateCurrencies(fromLoanAccount.getCurrency().getCode(), toSavingsAccount.getCurrency().getCode());
 
             ExternalId externalId = externalIdFactory.create();
@@ -216,6 +244,8 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
                     fromLoanAccount, toSavingsAccount, deposit, loanRefundTransaction);
             this.accountTransferDetailRepository.saveAndFlush(accountTransferDetails);
             transferDetailId = accountTransferDetails.getId();
+            logToClient = toSavingsAccount.getClient();
+            logToAccountNo = toSavingsAccount.getAccountNumber();
 
         }
 
@@ -229,7 +259,29 @@ public class AccountTransfersWritePlatformServiceImpl implements AccountTransfer
             builder.withLoanId(fromLoanAccountId);
         }
 
+        BusinessTxnLogger.transferSuccess(transferDetailId, transactionAmount, "P2P", //
+                logFromClient != null ? logFromClient.getId() : null, //
+                logFromClient != null ? logFromClient.getDisplayName() : null, //
+                logFromAccountNo, //
+                logToClient != null ? logToClient.getId() : null, //
+                logToClient != null ? logToClient.getDisplayName() : null, //
+                logToAccountNo, //
+                transferNote, //
+                logAvailable);
+
         return builder.with(changes).build();
+        } catch (RuntimeException ex) {
+            BusinessTxnLogger.transferFail(transactionAmount, "P2P", //
+                    logFromClient != null ? logFromClient.getId() : null, //
+                    logFromClient != null ? logFromClient.getDisplayName() : null, //
+                    logFromAccountNo, //
+                    logToClient != null ? logToClient.getId() : null, //
+                    logToClient != null ? logToClient.getDisplayName() : null, //
+                    logToAccountNo, //
+                    transferNote, //
+                    ex.getMessage());
+            throw ex;
+        }
     }
 
     @Override
