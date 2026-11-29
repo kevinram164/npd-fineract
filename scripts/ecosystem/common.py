@@ -86,9 +86,92 @@ def clients_path() -> Path:
     return data_dir() / "clients.json"
 
 
+_business_date_cache: str | None = None
+
+
 def today_str() -> str:
-    # e.g. 27 November 2026
+    """Ngày giao dịch = Fineract BUSINESS_DATE (không dùng lịch OS — dễ 'date in the future')."""
+    global _business_date_cache
+    if _business_date_cache:
+        return _business_date_cache
     return date.today().strftime("%d %B %Y")
+
+
+def _format_business_date(raw: Any) -> str | None:
+    """Chuẩn hóa response businessdate → 'dd MMMM yyyy'."""
+    if raw is None:
+        return None
+    if isinstance(raw, str) and raw.strip():
+        # already formatted or ISO
+        s = raw.strip()
+        if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+            y, m, d = (int(x) for x in s[:10].split("-"))
+            return date(y, m, d).strftime("%d %B %Y")
+        return s
+    if isinstance(raw, list) and len(raw) >= 3:
+        return date(int(raw[0]), int(raw[1]), int(raw[2])).strftime("%d %B %Y")
+    if isinstance(raw, dict):
+        return _format_business_date(raw.get("date") or raw.get("localDate"))
+    return None
+
+
+def ensure_business_date(api: "FineractClient") -> str:
+    """Đọc BUSINESS_DATE; nếu < hôm nay (UTC/local) thì cập nhật = today — tránh volume 400 spam."""
+    global _business_date_cache
+    cal = date.today()
+    cal_str = cal.strftime("%d %B %Y")
+
+    r = api.get("businessdate/BUSINESS_DATE", business_flow="setup.businessdate", business_step="get")
+    current = None
+    if r.get("ok"):
+        current = _format_business_date(r.get("data"))
+
+    need_update = True
+    if current:
+        try:
+            # parse "dd MMMM yyyy"
+            from datetime import datetime
+
+            cur_d = datetime.strptime(current, "%d %B %Y").date()
+            need_update = cur_d < cal
+            if not need_update:
+                _business_date_cache = current
+                return current
+        except ValueError:
+            need_update = True
+
+    if need_update:
+        # bật config nếu có (ignore fail)
+        api.post(
+            "configurations/name/enable-business-date",
+            {"enabled": True},
+            business_flow="setup.businessdate",
+            business_step="enable",
+        )
+        up = api.post(
+            "businessdate",
+            {
+                "type": "BUSINESS_DATE",
+                "date": cal_str,
+                "dateFormat": DATE_FMT,
+                "locale": LOCALE,
+            },
+            business_flow="setup.businessdate",
+            business_step="update",
+        )
+        if up.get("ok"):
+            _business_date_cache = cal_str
+            print(f"[business-date] updated BUSINESS_DATE -> {cal_str}")
+            return cal_str
+        # fallback: dùng date API trả về (dù cũ) để ít 400 hơn lịch OS
+        if current:
+            _business_date_cache = current
+            print(f"[business-date] WARN update failed ({up.get('detail')}); using {current}")
+            return current
+        print(f"[business-date] WARN update failed ({up.get('detail')}); using calendar {cal_str}")
+
+    _business_date_cache = cal_str
+    return cal_str
 
 
 def random_vn_name(index: int) -> tuple[str, str]:

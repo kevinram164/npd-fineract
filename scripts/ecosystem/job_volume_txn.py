@@ -15,6 +15,7 @@ from common import (  # noqa: E402
     cfg_float,
     cfg_int,
     clients_with_savings,
+    ensure_business_date,
     load_env,
     load_state,
     new_correlation_id,
@@ -28,6 +29,7 @@ def main() -> int:
     load_env()
     setup_warnings()
     api = FineractClient()
+    ensure_business_date(api)
     state = load_state()
     payment_type_id = int(state.get("payment_type_id") or 1)
     pool = clients_with_savings()

@@ -12,6 +12,7 @@ from common import (  # noqa: E402
     cfg,
     cfg_int,
     create_client_active,
+    ensure_business_date,
     ensure_currency,
     ensure_loan_product,
     ensure_payment_type,
@@ -37,6 +38,7 @@ def main() -> int:
         print(f"[seed] FAIL API: {ping.get('detail')} (check FINERACT_URL / auth)")
         return 1
 
+    ensure_business_date(api)
     currency = ensure_currency(api)
     payment_type_id = ensure_payment_type(api)
     savings_product_id = ensure_savings_product(api, currency)

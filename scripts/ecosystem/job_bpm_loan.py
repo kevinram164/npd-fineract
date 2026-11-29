@@ -13,6 +13,7 @@ from common import (  # noqa: E402
     cfg_int,
     clients_with_loans,
     clients_with_savings,
+    ensure_business_date,
     load_clients,
     load_env,
     load_state,
@@ -29,6 +30,7 @@ def main() -> int:
     load_env()
     setup_warnings()
     api = FineractClient()
+    ensure_business_date(api)
     state = load_state()
     product_id = state.get("loan_product_id")
     payment_type_id = int(state.get("payment_type_id") or 1)
