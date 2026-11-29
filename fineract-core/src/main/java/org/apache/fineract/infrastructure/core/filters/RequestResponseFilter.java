@@ -53,15 +53,19 @@ public class RequestResponseFilter extends OncePerRequestFilter {
             final long durationMs = System.currentTimeMillis() - started;
             if (shouldLogAccess(request)) {
                 final String flow = request.getHeader("X-Business-Flow");
-                log.info("HTTP {} {} status={} durationMs={} flow={}", request.getMethod(), request.getRequestURI(), response.getStatus(),
-                        durationMs, flow);
-                recordHttpMetric(request, response, durationMs, flow);
+                final String step = request.getHeader("X-Business-Step");
+                final String domain = classifyDomain(request.getRequestURI(), flow);
+                // Prefix [loan]|[transfer]|[savings]|… — một pod vẫn grep được từng luồng
+                log.info("[{}] HTTP {} {} status={} durationMs={} flow={} step={}", domain, request.getMethod(), request.getRequestURI(),
+                        response.getStatus(), durationMs, flow, step);
+                recordHttpMetric(request, response, durationMs, flow, domain);
             }
             log.debug("Sent response: [{}] for [{}], [{}]", response.getStatus(), request.getMethod(), request.getRequestURI());
         }
     }
 
-    private static void recordHttpMetric(HttpServletRequest request, HttpServletResponse response, long durationMs, String flow) {
+    private static void recordHttpMetric(HttpServletRequest request, HttpServletResponse response, long durationMs, String flow,
+            String domain) {
         try {
             final int status = response.getStatus();
             final String uri = normalizeUri(request.getRequestURI());
@@ -74,12 +78,50 @@ public class RequestResponseFilter extends OncePerRequestFilter {
                     .tag("status", Integer.toString(status)) //
                     .tag("outcome", outcome) //
                     .tag("flow", flowTag) //
+                    .tag("domain", domain) //
                     .tag("application", "fineract") //
                     .register(Metrics.globalRegistry) //
                     .record(durationMs, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             log.debug("Skip fineract.http.server.requests metric: {}", e.toString());
         }
+    }
+
+    /**
+     * Map path / X-Business-Flow → short domain label for log grep & metric tag.
+     * One pod, many streams: kubectl logs … | grep '\[loan\]'
+     */
+    static String classifyDomain(String requestUri, String flow) {
+        final String f = flow == null ? "" : flow.toLowerCase();
+        if (f.startsWith("bpm.loan") || f.contains("loan.")) {
+            return "loan";
+        }
+        if (f.startsWith("txn.transfer") || f.contains("transfer")) {
+            return "transfer";
+        }
+        if (f.startsWith("txn.deposit") || f.startsWith("txn.withdraw") || f.contains("savings")) {
+            return "savings";
+        }
+        if (f.startsWith("bpm.client") || f.contains("onboard")) {
+            return "client";
+        }
+        final String p = requestUri == null ? "" : requestUri.toLowerCase();
+        if (p.contains("/accounttransfers") || p.contains("/standinginstructions")) {
+            return "transfer";
+        }
+        if (p.contains("/loans")) {
+            return "loan";
+        }
+        if (p.contains("/savingsaccounts") || p.contains("/savingsproducts")) {
+            return "savings";
+        }
+        if (p.contains("/clients")) {
+            return "client";
+        }
+        if (p.contains("/journalentries") || p.contains("/glaccounts") || p.contains("/accounting")) {
+            return "accounting";
+        }
+        return "http";
     }
 
     /** Collapse /api/v1/... and replace numeric/UUID segments to keep cardinality low. */
