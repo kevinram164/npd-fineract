@@ -45,7 +45,8 @@ export FINERACT_ECO_ENV="\${FINERACT_ECO_ENV:-\$ROOT/.env}"
 JOB="\${1:?job name: seed|volume|bpm-onboard|bpm-loan}"
 LOG_DIR="\$ROOT/logs"
 mkdir -p "\$LOG_DIR"
-TS="\$(date +%Y%m%d-%H%M%S)"
+# 1 file / job / ngày (append) — tránh volume tạo ~1440 file/ngày → tail EMFILE
+DAY="\$(date +%Y%m%d)"
 case "\$JOB" in
   seed)        PY=job_seed.py ;;
   volume)      PY=job_volume_txn.py ;;
@@ -53,7 +54,7 @@ case "\$JOB" in
   bpm-loan)    PY=job_bpm_loan.py ;;
   *) echo "unknown job: \$JOB"; exit 2 ;;
 esac
-exec >>"\${LOG_DIR}/\${JOB}-\${TS}.log" 2>&1
+exec >>"\${LOG_DIR}/\${JOB}-\${DAY}.log" 2>&1
 echo "==== \$(date -Is) start \${JOB} ===="
 cd "\$ROOT"
 set -a
@@ -69,8 +70,7 @@ exit "\$rc"
 EOF
 chmod +x "${ROOT}/bin/run-job.sh"
 
-# Log: mỗi lần chạy 1 file timestamp → dọn file cũ (không dùng logrotate rename).
-# Giữ 7 ngày; chạy hàng ngày + có thể gọi tay: bin/cleanup-logs.sh
+# Log retention + dọn format cũ volume-YYYYMMDD-HHMMSS.log (1 file/phút)
 LOG_RETENTION_DAYS="${LOG_RETENTION_DAYS:-7}"
 cat > "${ROOT}/bin/cleanup-logs.sh" <<EOF
 #!/usr/bin/env bash
@@ -78,9 +78,11 @@ set -euo pipefail
 LOG_DIR="${ROOT}/logs"
 DAYS="${LOG_RETENTION_DAYS}"
 mkdir -p "\$LOG_DIR"
-# xóa *.log / *.log.gz cũ hơn DAYS ngày
-deleted=\$(find "\$LOG_DIR" -type f \\( -name '*.log' -o -name '*.log.gz' \\) -mtime +"\$DAYS" -print -delete | wc -l)
-echo "\$(date -Is) cleanup-logs: removed \$deleted file(s) older than \$DAYS days in \$LOG_DIR"
+# Format cũ: *-YYYYMMDD-HHMMSS.log → xóa sau 1 ngày (quá nhiều inode)
+old_min=\$(find "\$LOG_DIR" -type f -name '*-????????-??????.log' -mtime +0 -print -delete 2>/dev/null | wc -l)
+# File theo ngày / gzip: giữ DAYS ngày
+deleted=\$(find "\$LOG_DIR" -type f \\( -name '*.log' -o -name '*.log.gz' \\) -mtime +"\$DAYS" -print -delete 2>/dev/null | wc -l)
+echo "\$(date -Is) cleanup-logs: removed minute-logs=\$old_min day-logs=\$deleted (retention \${DAYS}d) in \$LOG_DIR"
 EOF
 chmod +x "${ROOT}/bin/cleanup-logs.sh"
 
@@ -124,8 +126,8 @@ MAILTO=""
 # BPM loan originate + repay — mỗi 5 phút (lệch :02)
 2-57/5 * * * * ${RUN_USER} ${ROOT}/bin/run-job.sh bpm-loan
 
-# Xóa log cũ hơn ${LOG_RETENTION_DAYS} ngày (tránh đầy đĩa — volume tạo ~1 file/phút)
-30 3 * * * ${RUN_USER} ${ROOT}/bin/cleanup-logs.sh >${ROOT}/logs/cleanup-last.txt 2>&1
+# Dọn log (hourly): format cũ 1-file/phút + retention ${LOG_RETENTION_DAYS}d
+5 * * * * ${RUN_USER} ${ROOT}/bin/cleanup-logs.sh >${ROOT}/logs/cleanup-last.txt 2>&1
 EOF
 chmod 644 "${CRON_FILE}"
 

@@ -38,13 +38,18 @@ vi /home/sysadmin/npd-fineract-ecosystem/.env
 /home/sysadmin/npd-fineract-ecosystem/bin/run-job.sh bpm-loan
 ```
 
-Log job: `/home/sysadmin/npd-fineract-ecosystem/logs/<job>-<ts>.log`  
+Log job: `/home/sysadmin/npd-fineract-ecosystem/logs/<job>-YYYYMMDD.log` (append theo ngày)  
 State: `data/state.json`, `data/clients.json`
 
-**Log retention:** `install.sh` cài  
-- cron `cleanup-logs.sh` lúc 03:30 — **xóa `*.log` / `*.log.gz` > 7 ngày**  
-- `/etc/logrotate.d/npd-fineract-ecosystem` — daily rotate + `maxage 7`  
-Đổi số ngày: `LOG_RETENTION_DAYS=14 sudo bash install.sh`
+```bash
+# Đúng — vài file
+tail -f /home/sysadmin/npd-fineract-ecosystem/logs/volume-$(date +%Y%m%d).log
+# Sai — glob mọi file cũ → "Too many open files"
+# tail -f /home/sysadmin/npd-fineract-ecosystem/logs/*.log
+```
+
+**Log retention:** `cleanup-logs.sh` (cron hourly) — xóa format phút cũ + file > 7 ngày.  
+`LOG_RETENTION_DAYS=14 sudo bash install.sh`
 
 Chạy tay không qua wrapper (dev):
 
