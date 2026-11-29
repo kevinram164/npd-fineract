@@ -29,7 +29,11 @@ def main() -> int:
     load_env()
     setup_warnings()
     api = FineractClient()
-    ensure_business_date(api)
+    try:
+        ensure_business_date(api)
+    except RuntimeError as e:
+        print(str(e))
+        return 1
     state = load_state()
     payment_type_id = int(state.get("payment_type_id") or 1)
     pool = clients_with_savings()
