@@ -14,15 +14,43 @@ from common import (  # noqa: E402
     account_transfer,
     cfg_float,
     cfg_int,
+    client_label,
     clients_with_savings,
     ensure_business_date,
+    format_vnd,
     load_env,
     load_state,
     new_correlation_id,
     savings_deposit,
     savings_withdraw,
     setup_warnings,
+    today_str,
 )
+
+
+def _log_line(
+    *,
+    ok: bool,
+    kind: str,
+    amount: float | int,
+    corr: str,
+    r: dict,
+    detail: str,
+) -> None:
+    status = "ok" if ok else "FAIL"
+    ft = r.get("ft") or "-"
+    rid = r.get("resource_id")
+    tid = r.get("trace_id") or "-"
+    rid_s = f"id={rid}" if rid is not None else "id=-"
+    base = (
+        f"[volume] {status} {kind} FT={ft} {rid_s} amount={format_vnd(amount)} "
+        f"| {detail} | date={today_str()} | corr={corr} trace={tid}"
+    )
+    if ok:
+        print(base)
+    else:
+        err = r.get("detail") or ""
+        print(f"{base} — {err}")
 
 
 def main() -> int:
@@ -61,21 +89,24 @@ def main() -> int:
             a, b = random.sample(pool, 2)
             amount = random.randint(tmin, tmax)
             r = account_transfer(api, a, b, amount, correlation_id=corr)
+            detail = f"{client_label(a)} → {client_label(b)}"
         elif kind == "txn.deposit":
             c = random.choice(pool)
             amount = random.randint(dmin, dmax)
             r = savings_deposit(api, c["savings_id"], amount, payment_type_id, correlation_id=corr)
+            detail = f"DEPOSIT → {client_label(c)}"
         else:
             c = random.choice(pool)
             amount = random.randint(wmin, wmax)
             r = savings_withdraw(api, c["savings_id"], amount, payment_type_id, correlation_id=corr)
+            detail = f"WITHDRAW ← {client_label(c)}"
 
         if r.get("ok"):
             ok[kind] += 1
-            print(f"[volume] ok {kind} amount={amount} corr={corr}")
+            _log_line(ok=True, kind=kind, amount=amount, corr=corr, r=r, detail=detail)
         else:
             fail += 1
-            print(f"[volume] FAIL {kind} corr={corr} {r.get('detail')}")
+            _log_line(ok=False, kind=kind, amount=amount, corr=corr, r=r, detail=detail)
 
         if sleep_sec > 0 and i + 1 < rounds:
             time.sleep(sleep_sec)

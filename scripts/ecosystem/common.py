@@ -608,6 +608,39 @@ def open_savings(
     return {"ok": True, "correlation_id": corr, "trace_id": tid, "savings_id": savings_id}
 
 
+def format_vnd(amount: float | int) -> str:
+    try:
+        return f"{int(amount):,} VND".replace(",", ".")
+    except (TypeError, ValueError):
+        return f"{amount} VND"
+
+
+def client_label(c: dict | None) -> str:
+    """client#id sav#id Name — dùng trong log volume."""
+    if not c:
+        return "?"
+    name = " ".join(
+        x for x in (c.get("firstname") or "", c.get("lastname") or "") if x
+    ).strip() or c.get("externalId") or ""
+    parts = [f"client={c.get('client_id')}", f"sav={c.get('savings_id')}"]
+    if name:
+        parts.append(name)
+    return " ".join(parts)
+
+
+def _resource_id(resp: dict) -> int | None:
+    data = resp.get("data")
+    if not isinstance(data, dict):
+        return None
+    for key in ("resourceId", "savingsId", "loanId", "clientId", "transactionId"):
+        if data.get(key) is not None:
+            try:
+                return int(data[key])
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
 def savings_deposit(
     api: FineractClient,
     savings_id: int,
@@ -617,12 +650,14 @@ def savings_deposit(
     correlation_id: str | None = None,
     business_flow: str = "txn.deposit",
 ) -> dict:
-    return api.post(
+    ft = f"ECO-V2-{uuid.uuid4().hex[:8]}"
+    r = api.post(
         f"savingsaccounts/{savings_id}/transactions",
         {
             "transactionDate": today_str(),
             "transactionAmount": amount,
             "paymentTypeId": payment_type_id,
+            "receiptNumber": ft,
             "dateFormat": DATE_FMT,
             "locale": LOCALE,
         },
@@ -631,6 +666,9 @@ def savings_deposit(
         business_step="deposit",
         correlation_id=correlation_id,
     )
+    r["ft"] = ft
+    r["resource_id"] = _resource_id(r)
+    return r
 
 
 def savings_withdraw(
@@ -641,12 +679,14 @@ def savings_withdraw(
     *,
     correlation_id: str | None = None,
 ) -> dict:
-    return api.post(
+    ft = f"ECO-V3-{uuid.uuid4().hex[:8]}"
+    r = api.post(
         f"savingsaccounts/{savings_id}/transactions",
         {
             "transactionDate": today_str(),
             "transactionAmount": amount,
             "paymentTypeId": payment_type_id,
+            "receiptNumber": ft,
             "dateFormat": DATE_FMT,
             "locale": LOCALE,
         },
@@ -655,6 +695,9 @@ def savings_withdraw(
         business_step="withdraw",
         correlation_id=correlation_id,
     )
+    r["ft"] = ft
+    r["resource_id"] = _resource_id(r)
+    return r
 
 
 def account_transfer(
@@ -666,6 +709,8 @@ def account_transfer(
     correlation_id: str | None = None,
 ) -> dict:
     office_id = cfg_int("OFFICE_ID", 1)
+    ft = f"ECO-V1-{uuid.uuid4().hex[:8]}"
+    day = today_str()
     body = {
         "fromOfficeId": office_id,
         "fromClientId": from_client["client_id"],
@@ -675,19 +720,23 @@ def account_transfer(
         "toClientId": to_client["client_id"],
         "toAccountType": ACCT_TYPE_SAVINGS,
         "toAccountId": to_client["savings_id"],
-        "transferDate": today_str(),
+        "transferDate": day,
         "transferAmount": amount,
-        "transferDescription": f"ECO-V1-{uuid.uuid4().hex[:8]}",
+        "transferDescription": ft,
         "dateFormat": DATE_FMT,
         "locale": LOCALE,
     }
-    return api.post(
+    r = api.post(
         "accounttransfers",
         body,
         business_flow="txn.transfer",
         business_step="transfer",
         correlation_id=correlation_id,
     )
+    r["ft"] = ft
+    r["resource_id"] = _resource_id(r)
+    r["transfer_date"] = day
+    return r
 
 
 def loan_originate(
