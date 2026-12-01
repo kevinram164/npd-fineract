@@ -4,7 +4,7 @@
 fineract:
   image:
     repository: npd-harbor.co/npd-fineract/fineract-server
-    tag: "9c99a3c"
+    tag: "346057f"
     pullPolicy: Always
 
 webapp:
