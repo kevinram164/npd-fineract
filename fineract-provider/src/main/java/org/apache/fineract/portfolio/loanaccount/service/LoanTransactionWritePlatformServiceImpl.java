@@ -33,6 +33,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingSubResourceResult;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
@@ -185,22 +186,38 @@ public class LoanTransactionWritePlatformServiceImpl implements LoanTransactionW
         final HolidayDetailDTO holidayDetailDto = null;
         boolean isAccountTransfer = false;
 
-        LoanTransaction loanTransaction = this.loanAccountDomainService.makeRepayment(repaymentTransactionType, loan, transactionDate,
-                transactionAmount, paymentDetail, noteText, txnExternalId, isRecoveryRepayment, chargeRefundChargeType, isAccountTransfer,
-                holidayDetailDto, isHolidayValidationDone);
-        loan = loanTransaction.getLoan();
-        this.loanAccountDomainService.updateAndSaveLoanCollateralTransactionsForIndividualAccounts(loan, loanTransaction);
+        try {
+            LoanTransaction loanTransaction = this.loanAccountDomainService.makeRepayment(repaymentTransactionType, loan, transactionDate,
+                    transactionAmount, paymentDetail, noteText, txnExternalId, isRecoveryRepayment, chargeRefundChargeType, isAccountTransfer,
+                    holidayDetailDto, isHolidayValidationDone);
+            loan = loanTransaction.getLoan();
+            this.loanAccountDomainService.updateAndSaveLoanCollateralTransactionsForIndividualAccounts(loan, loanTransaction);
 
-        return new CommandProcessingResultBuilder() //
-                .withCommandId(command.commandId()) //
-                .withLoanId(loan.getId()) //
-                .withEntityId(loanTransaction.getId()) //
-                .withEntityExternalId(loanTransaction.getExternalId()) //
-                .withOfficeId(loan.getOfficeId()) //
-                .withClientId(loan.getClientId()) //
-                .withGroupId(loan.getGroupId()) //
-                .with(changes) //
-                .build();
+            final var client = loan.getClient();
+            BusinessTxnLogger.loanRepaySuccess(loan.getId(), loanTransaction.getId(), loan.getClientId(), //
+                    client != null ? client.getDisplayName() : null, //
+                    transactionAmount, //
+                    noteText);
+
+            return new CommandProcessingResultBuilder() //
+                    .withCommandId(command.commandId()) //
+                    .withLoanId(loan.getId()) //
+                    .withEntityId(loanTransaction.getId()) //
+                    .withEntityExternalId(loanTransaction.getExternalId()) //
+                    .withOfficeId(loan.getOfficeId()) //
+                    .withClientId(loan.getClientId()) //
+                    .withGroupId(loan.getGroupId()) //
+                    .with(changes) //
+                    .build();
+        } catch (RuntimeException ex) {
+            final var client = loan.getClient();
+            BusinessTxnLogger.loanRepayFail(loanId, loan.getClientId(), //
+                    client != null ? client.getDisplayName() : null, //
+                    transactionAmount, //
+                    noteText, //
+                    ex.getMessage());
+            throw ex;
+        }
     }
 
     @Transactional

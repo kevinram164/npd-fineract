@@ -45,6 +45,7 @@ import org.apache.fineract.infrastructure.configuration.domain.ConfigurationDoma
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.exception.ErrorHandler;
 import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
@@ -302,6 +303,8 @@ public class ClientCreateUpdateWritePlatformService {
                 businessEventNotifierService.notifyPostBusinessEvent(new ClientActivateBusinessEvent(newClient));
             }
 
+            BusinessTxnLogger.clientCreateSuccess(newClient.getId(), newClient.getDisplayName(), newClient.getAccountNumber());
+
             return new CommandProcessingResultBuilder() //
                     .withCommandId(command.commandId()) //
                     .withEntityExternalId(newClient.getExternalId()) //
@@ -314,10 +317,13 @@ public class ClientCreateUpdateWritePlatformService {
                     .setRollbackTransaction(result.isRollbackTransaction()) //
                     .build();
         } catch (final JpaSystemException | DataIntegrityViolationException dve) {
+            BusinessTxnLogger.clientCreateFail(command.stringValueOfParameterNamed("firstname"), dve.getMostSpecificCause().getMessage());
             ClientDataIntegrityIssueHandler.handleDataIntegrityIssues(command, dve.getMostSpecificCause(), dve);
             return CommandProcessingResult.empty();
         } catch (final PersistenceException dve) {
             Throwable throwable = ExceptionUtils.getRootCause(dve.getCause());
+            BusinessTxnLogger.clientCreateFail(command.stringValueOfParameterNamed("firstname"),
+                    throwable != null ? throwable.getMessage() : dve.getMessage());
             ClientDataIntegrityIssueHandler.handleDataIntegrityIssues(command, throwable, dve);
             return CommandProcessingResult.empty();
         }

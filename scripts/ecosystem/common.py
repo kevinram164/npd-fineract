@@ -304,16 +304,16 @@ class FineractClient:
         timeout: int = 60,
     ) -> dict:
         corr = correlation_id or new_correlation_id()
-        tid = (trace_id or "").replace("-", "") or None
+        # Volume helpers không truyền trace_id → phải tự tạo; BPM truyền chung 1 tid cho nhiều step.
+        tid = (trace_id or new_trace_id()).replace("-", "")[:32].ljust(32, "0")
         headers = {
             "X-Correlation-ID": corr,
             "X-Business-Flow": business_flow,
+            # OTel Java agent / Instana: cùng trace_id → 1 Trace trên UI
+            "traceparent": w3c_traceparent(tid),
         }
         if business_step:
             headers["X-Business-Step"] = business_step
-        if tid:
-            # OTel Java agent / Instana: mọi request cùng trace_id → 1 Trace trên UI
-            headers["traceparent"] = w3c_traceparent(tid)
         if idempotent or method.upper() in ("POST", "PUT"):
             headers["Idempotency-Key"] = new_idempotency_key()
 

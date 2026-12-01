@@ -45,6 +45,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.exception.ErrorHandler;
 import org.apache.fineract.infrastructure.core.exception.PlatformDataIntegrityException;
 import org.apache.fineract.infrastructure.dataqueries.data.EntityTables;
@@ -181,6 +182,11 @@ public class LoanApplicationWritePlatformServiceJpaRepositoryImpl implements Loa
             // Trigger business event
             businessEventNotifierService.notifyPostBusinessEvent(new LoanCreatedBusinessEvent(loan));
             loanDownPaymentFeeEventNotifier.notifyFeeChanges(loan, Map.of());
+            final var client = loan.getClient();
+            BusinessTxnLogger.loanApplySuccess(loan.getId(), loan.getClientId(), //
+                    client != null ? client.getDisplayName() : null, //
+                    loan.getPrincipal() != null ? loan.getPrincipal().getAmount() : null, //
+                    command.stringValueOfParameterNamed("externalId"));
             // Building response
             return new CommandProcessingResultBuilder() //
                     .withCommandId(command.commandId()) //
@@ -598,6 +604,12 @@ public class LoanApplicationWritePlatformServiceJpaRepositoryImpl implements Loa
             createNote(noteText, loan).ifPresent(note -> changes.put("note", noteText));
             businessEventNotifierService.notifyPostBusinessEvent(new LoanApprovedBusinessEvent(loan));
         }
+
+        final var client = loan.getClient();
+        BusinessTxnLogger.loanApproveSuccess(loan.getId(), loan.getClientId(), //
+                client != null ? client.getDisplayName() : null, //
+                loan.getPrincipal() != null ? loan.getPrincipal().getAmount() : null, //
+                command.stringValueOfParameterNamed("note"));
 
         return new CommandProcessingResultBuilder() //
                 .withCommandId(command.commandId()) //

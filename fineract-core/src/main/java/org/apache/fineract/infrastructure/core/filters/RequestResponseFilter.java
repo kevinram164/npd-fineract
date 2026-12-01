@@ -58,10 +58,25 @@ public class RequestResponseFilter extends OncePerRequestFilter {
                 // Prefix [loan]|[transfer]|[savings]|… — một pod vẫn grep được từng luồng
                 log.info("[{}] HTTP {} {} status={} durationMs={} flow={} step={}", domain, request.getMethod(), request.getRequestURI(),
                         response.getStatus(), durationMs, flow, step);
+                if (techDetailEnabled()) {
+                    final String qs = StringUtils.abbreviate(StringUtils.defaultString(request.getQueryString()), 120);
+                    log.info("[tech] {} {} qs={} contentLength={} status={} durationMs={} domain={}", request.getMethod(),
+                            normalizeUri(request.getRequestURI()), qs, request.getContentLengthLong(), response.getStatus(), durationMs,
+                            domain);
+                }
                 recordHttpMetric(request, response, durationMs, flow, domain);
             }
             log.debug("Sent response: [{}] for [{}], [{}]", response.getStatus(), request.getMethod(), request.getRequestURI());
         }
+    }
+
+    /** Env FINERACT_LOG_TECH_DETAIL=true|1 — technical line without dumping body/SQL. */
+    private static boolean techDetailEnabled() {
+        final String v = System.getenv("FINERACT_LOG_TECH_DETAIL");
+        if (v == null) {
+            return false;
+        }
+        return "1".equals(v) || "true".equalsIgnoreCase(v) || "yes".equalsIgnoreCase(v);
     }
 
     private static void recordHttpMetric(HttpServletRequest request, HttpServletResponse response, long durationMs, String flow,

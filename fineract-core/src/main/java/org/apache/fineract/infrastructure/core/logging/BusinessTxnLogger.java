@@ -81,6 +81,130 @@ public final class BusinessTxnLogger {
                 error);
     }
 
+    public static void clientCreateSuccess(final Long clientId, final String clientName, final String accountNo) {
+        emitDomain("client", "SUCCESS", "client_create_success", "CREATE", null, null, clientId, clientName, accountNo, null, null, null);
+    }
+
+    public static void clientCreateFail(final String clientName, final String error) {
+        emitDomain("client", "FAIL", "client_create_fail", "CREATE", null, null, null, clientName, null, null, null, error);
+    }
+
+    public static void loanApplySuccess(final Long loanId, final Long clientId, final String clientName, final BigDecimal principal,
+            final String note) {
+        emitDomain("loan", "SUCCESS", "loan_apply_success", "APPLY", loanId, null, clientId, clientName, null, principal, note, null);
+    }
+
+    public static void loanApproveSuccess(final Long loanId, final Long clientId, final String clientName, final BigDecimal principal,
+            final String note) {
+        emitDomain("loan", "SUCCESS", "loan_approve_success", "APPROVE", loanId, null, clientId, clientName, null, principal, note, null);
+    }
+
+    public static void loanDisburseSuccess(final Long loanId, final Long txnId, final Long clientId, final String clientName,
+            final BigDecimal amount, final String note) {
+        emitDomain("loan", "SUCCESS", "loan_disburse_success", "DISBURSE", loanId, txnId, clientId, clientName, null, amount, note, null);
+    }
+
+    public static void loanRepaySuccess(final Long loanId, final Long txnId, final Long clientId, final String clientName,
+            final BigDecimal amount, final String note) {
+        emitDomain("loan", "SUCCESS", "loan_repay_success", "REPAY", loanId, txnId, clientId, clientName, null, amount, note, null);
+    }
+
+    public static void loanRepayFail(final Long loanId, final Long clientId, final String clientName, final BigDecimal amount,
+            final String note, final String error) {
+        emitDomain("loan", "FAIL", "loan_repay_fail", "REPAY", loanId, null, clientId, clientName, null, amount, note, error);
+    }
+
+    /**
+     * Client / loan BPM-style events (pretty + JSON). Reuses transfer-style MDC corr/trace/flow headers.
+     */
+    private static void emitDomain(final String channel, final String outcome, final String event, final String txnType, final Long loanId,
+            final Long txnId, final Long clientId, final String clientName, final String accountNo, final BigDecimal amount,
+            final String note, final String error) {
+
+        final String party = partyLabel(clientName, accountNo);
+        final String amountFmt = amount != null ? formatAmount(amount) : null;
+        final String notePart = StringUtils.isNotBlank(note) ? note : "-";
+
+        // [loan] SUCCESS repay id=556 150.000đ | Name loan=8899 | note
+        // [client] SUCCESS create id=4001 | Name 000000001 | -
+        final StringBuilder pretty = new StringBuilder();
+        pretty.append('[').append(channel).append("] ").append(outcome);
+        if (StringUtils.isNotBlank(txnType)) {
+            pretty.append(' ').append(txnType.toLowerCase());
+        }
+        if (txnId != null) {
+            pretty.append(" id=").append(txnId);
+        } else if ("client".equals(channel) && clientId != null) {
+            pretty.append(" id=").append(clientId);
+        } else if (loanId != null) {
+            pretty.append(" loan=").append(loanId);
+        }
+        if (amountFmt != null) {
+            pretty.append(' ').append(amountFmt);
+        }
+        pretty.append(" | ");
+        if (StringUtils.isNotBlank(party)) {
+            pretty.append(party);
+            // repay/disburse already printed id=txn — add loan= for grep
+            if (loanId != null && txnId != null) {
+                pretty.append(" loan=").append(loanId);
+            }
+        } else if (loanId != null && txnId != null) {
+            pretty.append("loan=").append(loanId);
+        } else if (StringUtils.isBlank(party) && clientId == null && loanId == null) {
+            pretty.append('?');
+        } else if (StringUtils.isBlank(party) && loanId == null && clientId != null) {
+            pretty.append("client=").append(clientId);
+        }
+        pretty.append(" | ").append(notePart);
+        if (StringUtils.isNotBlank(error)) {
+            pretty.append(" — ").append(error);
+        }
+
+        final Map<String, Object> json = new LinkedHashMap<>();
+        json.put("ts", Instant.now().toString());
+        json.put("event", event);
+        json.put("service", "fineract-server");
+        json.put("business_domain", "fineract");
+        json.put("outcome", outcome.toLowerCase());
+        json.put("status", outcome);
+        json.put("txn_type", txnType);
+        json.put("channel", channel);
+        if (loanId != null) {
+            json.put("loan_id", loanId);
+        }
+        if (txnId != null) {
+            json.put("txn_id", txnId);
+        }
+        if (clientId != null) {
+            json.put("client_id", clientId);
+            json.put("to_client_id", clientId);
+        }
+        if (StringUtils.isNotBlank(clientName)) {
+            json.put("client_name", clientName);
+            json.put("to_client_name", clientName);
+        }
+        if (StringUtils.isNotBlank(accountNo)) {
+            json.put("account_no", accountNo);
+            json.put("to_account_masked", maskAccount(accountNo));
+        }
+        if (amount != null) {
+            json.put("amount", amount);
+            json.put("amount_fmt", amountFmt);
+        }
+        if (StringUtils.isNotBlank(note)) {
+            json.put("note", note);
+            json.put("client_ref", note);
+        }
+        if (StringUtils.isNotBlank(error)) {
+            json.put("error", error);
+        }
+        putObservability(json);
+
+        log.info("{}", pretty);
+        log.info("{}", GSON.toJson(json));
+    }
+
     private static void emit(final String channel, final String outcome, final String event, final Long id, final BigDecimal amount,
             final String txnType, final Long fromClientId, final String fromClientName, final String fromAccountNo, final Long toClientId,
             final String toClientName, final String toAccountNo, final String note, final BigDecimal availableBalance, final String error) {
@@ -161,7 +285,13 @@ public final class BusinessTxnLogger {
         if (StringUtils.isNotBlank(error)) {
             json.put("error", error);
         }
+        putObservability(json);
 
+        log.info("{}", pretty);
+        log.info("{}", GSON.toJson(json));
+    }
+
+    private static void putObservability(final Map<String, Object> json) {
         final String corr = MDC.get(CorrelationHeaderFilter.CORRELATION_ID_KEY);
         if (StringUtils.isNotBlank(corr)) {
             json.put("correlation_id", corr);
@@ -179,9 +309,6 @@ public final class BusinessTxnLogger {
         if (StringUtils.isNotBlank(step)) {
             json.put("business_step", step);
         }
-
-        log.info("{}", pretty);
-        log.info("{}", GSON.toJson(json));
     }
 
     private static String partyLabel(final String name, final String accountNo) {

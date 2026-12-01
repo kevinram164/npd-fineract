@@ -44,6 +44,7 @@ import org.apache.fineract.infrastructure.core.api.JsonCommand;
 import org.apache.fineract.infrastructure.core.data.ApiParameterError;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResultBuilder;
+import org.apache.fineract.infrastructure.core.logging.BusinessTxnLogger;
 import org.apache.fineract.infrastructure.core.data.DataValidatorBuilder;
 import org.apache.fineract.infrastructure.core.domain.ExternalId;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
@@ -441,6 +442,12 @@ public class LoanDisbursementWritePlatformServiceImpl implements LoanDisbursemen
 
         loanDownPaymentFeeEventNotifier.notifyFeeChanges(loan, downPaymentFeesBefore);
         businessEventNotifierService.notifyPostBusinessEvent(new LoanBalanceChangedBusinessEvent(loan));
+
+        final var client = loan.getClient();
+        BusinessTxnLogger.loanDisburseSuccess(loan.getId(), disbursalTransactionId, loan.getClientId(), //
+                client != null ? client.getDisplayName() : null, //
+                loan.getPrincipal() != null ? loan.getPrincipal().getAmount() : null, //
+                command.stringValueOfParameterNamed("note"));
 
         return new CommandProcessingResultBuilder() //
                 .withCommandId(command.commandId()) //

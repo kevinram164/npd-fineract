@@ -24,3 +24,8 @@ observability:
     FINERACT_MANAGEMENT_PROMETHEUS_ENABLED: "true"
     FINERACT_MANAGEMENT_ENDPOINT_WEB_EXPOSURE_INCLUDE: "health,info,prometheus"
     FINERACT_MANAGEMENT_METRICS_DISTRIBUTION_HTTP_SERVER_REQUESTS: "true"
+    # Technical log line [tech] qs=… (không dump body). Mặc định tắt.
+    FINERACT_LOG_TECH_DETAIL: "false"
+    # Tạm bật SQL DEBUG khi điều tra (rất ồn với volume) — comment mặc định:
+    # LOGGING_LEVEL_ORG_HIBERNATE_SQL: "DEBUG"
+    # LOGGING_LEVEL_ORG_APACHE_FINERACT_INFRASTRUCTURE_CORE_FILTERS: "DEBUG"
